@@ -124,9 +124,32 @@ def filter_alive(candidates):
         alive = [ch for ch, ok in zip(candidates, pool.map(lambda c: probe_alive(c["url"]), candidates)) if ok]
     return alive or candidates
 
+def get_quality(name):
+    """Resolution in vertical pixels parsed from the channel name, 0 if unknown."""
+    match = re.search(r"(2160|1440|1080|720|576|480|360)p", name, re.I)
+    if match:
+        return int(match.group(1))
+    if re.search(r"\b(4k|uhd)\b", name, re.I):
+        return 2160
+    if re.search(r"\bfhd\b", name, re.I):
+        return 1080
+    if re.search(r"\bhd\b", name, re.I):
+        return 720
+    return 0
+
+# Channels whose best known quality is below this are dropped.
+# Channels with unknown quality (e.g. CCTV/satellite sources without a
+# resolution tag) are kept.
+MIN_QUALITY = int(os.environ.get("MIN_QUALITY", "720"))
+
 def choose_best(candidates):
     candidates = filter_alive(candidates)
-    return sorted(candidates, key=lambda x: (get_response_time(x["info"]), len(x["url"])))[0]
+    # Highest quality first, then fastest response time.
+    return sorted(candidates, key=lambda x: (-get_quality(x["name"]), get_response_time(x["info"]), len(x["url"])))[0]
+
+def quality_ok(channel):
+    quality = get_quality(channel["name"])
+    return quality == 0 or quality >= MIN_QUALITY
 
 def build_cctv():
     print("读取央视专用源...")
@@ -183,6 +206,8 @@ def build_archive_channels():
             continue
         for items in candidates[group].values():
             best = choose_best(items)
+            if not quality_ok(best):
+                continue
             best["info"] = clean_info(best["info"], group)
             result[group].append(best)
     return result
