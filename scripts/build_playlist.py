@@ -1,6 +1,14 @@
+import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.error import URLError
 from urllib.request import Request, urlopen
+
+# Set CHECK_STREAMS=1 to probe candidate streams and drop dead ones.
+CHECK_STREAMS = os.environ.get("CHECK_STREAMS") == "1"
+PROBE_TIMEOUT = float(os.environ.get("PROBE_TIMEOUT", "6"))
+PROBE_WORKERS = int(os.environ.get("PROBE_WORKERS", "24"))
 
 INPUT = Path("archive/iptv_collection.m3u")
 OUTPUT = Path("playlist.m3u")
@@ -94,8 +102,54 @@ def clean_info(info, group, name=None):
         info = info.split(",", 1)[0] + "," + name
     return info
 
+def probe_alive(url):
+    """Return True if the stream URL responds with a success/redirect status."""
+    request = Request(url, headers={"User-Agent": "Mozilla/5.0", "Range": "bytes=0-1023"})
+    try:
+        with urlopen(request, timeout=PROBE_TIMEOUT) as response:
+            return 200 <= response.status < 400
+    except Exception:
+        return False
+
+def filter_alive(candidates):
+    """Keep only reachable candidates; fall back to all if none respond.
+
+    Some sources block datacenter IPs (e.g. GitHub Actions runners) while
+    working fine from a home network, so an all-dead result keeps the
+    original candidates instead of dropping the channel entirely.
+    """
+    if not CHECK_STREAMS:
+        return candidates
+    with ThreadPoolExecutor(max_workers=PROBE_WORKERS) as pool:
+        alive = [ch for ch, ok in zip(candidates, pool.map(lambda c: probe_alive(c["url"]), candidates)) if ok]
+    return alive or candidates
+
+def get_quality(name):
+    """Resolution in vertical pixels parsed from the channel name, 0 if unknown."""
+    match = re.search(r"(2160|1440|1080|720|576|480|360)p", name, re.I)
+    if match:
+        return int(match.group(1))
+    if re.search(r"\b(4k|uhd)\b", name, re.I):
+        return 2160
+    if re.search(r"\bfhd\b", name, re.I):
+        return 1080
+    if re.search(r"\bhd\b", name, re.I):
+        return 720
+    return 0
+
+# Channels whose best known quality is below this are dropped.
+# Channels with unknown quality (e.g. CCTV/satellite sources without a
+# resolution tag) are kept.
+MIN_QUALITY = int(os.environ.get("MIN_QUALITY", "720"))
+
 def choose_best(candidates):
-    return sorted(candidates, key=lambda x: (get_response_time(x["info"]), len(x["url"])))[0]
+    candidates = filter_alive(candidates)
+    # Highest quality first, then fastest response time.
+    return sorted(candidates, key=lambda x: (-get_quality(x["name"]), get_response_time(x["info"]), len(x["url"])))[0]
+
+def quality_ok(channel):
+    quality = get_quality(channel["name"])
+    return quality == 0 or quality >= MIN_QUALITY
 
 def build_cctv():
     print("读取央视专用源...")
@@ -152,6 +206,8 @@ def build_archive_channels():
             continue
         for items in candidates[group].values():
             best = choose_best(items)
+            if not quality_ok(best):
+                continue
             best["info"] = clean_info(best["info"], group)
             result[group].append(best)
     return result
@@ -170,13 +226,14 @@ def main():
         if group not in ["央视", "卫视"]:
             result[group] = archive_result[group]
 
+    seen_global = set()
     for group in GROUPS:
-        seen, cleaned = set(), []
+        cleaned = []
         for ch in result[group]:
             key = normalize_name(ch["name"])
-            if key in seen:
+            if key in seen_global:
                 continue
-            seen.add(key)
+            seen_global.add(key)
             cleaned.append(ch)
         result[group] = cleaned
 
