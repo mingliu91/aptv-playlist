@@ -354,17 +354,22 @@ def main():
             cleaned.append(ch)
         result[group] = cleaned
 
-    output = ["#EXTM3U", "#EXT-X-APP APTV", "#EXT-X-APTV-TYPE remote"]
+    # APTV aggregates same-name channels across configs, not within one
+    # playlist, so split backup lines into playlist.m3u / playlist2.m3u /
+    # playlist3.m3u for use with an APTV aggregate config.
+    outputs = {i: ["#EXTM3U", "#EXT-X-APP APTV", "#EXT-X-APTV-TYPE remote"] for i in range(MAX_SOURCES)}
     for group in GROUPS:
-        # One EXTINF + multiple URL lines = one channel, backup lines.
         channels = {}
         for ch in result[group]:
             channels.setdefault(normalize_name(ch["name"]), []).append(ch)
         for items in channels.values():
-            output.append(clean_info(items[0]["info"], group))
-            output.extend(ch["url"] for ch in items)
+            for i, ch in enumerate(items[:MAX_SOURCES]):
+                outputs[i].append(clean_info(ch["info"], group))
+                outputs[i].append(ch["url"])
 
-    OUTPUT.write_text("\n".join(output) + "\n", encoding="utf-8")
+    OUTPUT.write_text("\n".join(outputs[0]) + "\n", encoding="utf-8")
+    for i in range(1, MAX_SOURCES):
+        Path(f"playlist{i + 1}.m3u").write_text("\n".join(outputs[i]) + "\n", encoding="utf-8")
 
     print("\n" + "=" * 50)
     print("最终结果")
