@@ -16,6 +16,30 @@ OUTPUT = Path("playlist.m3u")
 CCTV_SOURCE = "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_cctv.m3u8"
 SATELLITE_SOURCE = "https://raw.githubusercontent.com/best-fan/iptv-sources/main/cn_province_status.m3u8"
 
+# Extra upstream playlists merged in as backup-line candidates.
+EXTRA_SOURCES = [
+    "https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u",
+    "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u",
+    "https://iptv-org.github.io/iptv/index.m3u",
+]
+
+_extra_cache = None
+
+def load_extra_channels():
+    global _extra_cache
+    if _extra_cache is not None:
+        return _extra_cache
+    channels = []
+    for url in EXTRA_SOURCES:
+        try:
+            got = parse_m3u_text(download_text(url))
+            print(f"备用源 {url}: {len(got)} 个频道")
+            channels.extend(got)
+        except Exception as exc:
+            print(f"备用源下载失败 {url}: {exc}")
+    _extra_cache = channels
+    return channels
+
 GROUPS = ["央视", "卫视", "城市", "港澳台", "日本", "韩国", "美国", "欧洲", "国际"]
 
 BLACKLIST = ["购物", "教育", "培训", "课堂", "少儿", "春晚", "回放", "重播", "点播", "录像", "历史", "测试", "广告", "宣传片", "MV"]
@@ -59,6 +83,10 @@ def parse_archive():
     return parse_m3u_text(INPUT.read_text(encoding="utf-8", errors="ignore"))
 
 def normalize_name(name):
+    # Strip quality tags so "CNN (1080p)" and "CNN" match as one channel
+    # with multiple backup lines.
+    name = re.sub(r"\(?\b(2160|1440|1080|720|576|480|360)p\)?", "", name, flags=re.I)
+    name = re.sub(r"\[(2160|1440|1080|720|576|480|360)\]", "", name)
     return re.sub(r"[^a-zA-Z0-9\u4e00-\u9fff]", "", name).lower()
 
 def get_response_time(info):
@@ -149,10 +177,36 @@ def get_quality(name, info=""):
 # resolution tag) are kept.
 MIN_QUALITY = int(os.environ.get("MIN_QUALITY", "720"))
 
-def choose_best(candidates):
+# Backup lines kept per channel; APTV switches to the next line on timeout.
+MAX_SOURCES = int(os.environ.get("MAX_SOURCES", "3"))
+
+def rank_candidates(candidates):
     candidates = filter_alive(candidates)
     # Highest quality first, then fastest response time.
-    return sorted(candidates, key=lambda x: (-get_quality(x["name"], x["info"]), get_response_time(x["info"]), len(x["url"])))[0]
+    ranked = sorted(candidates, key=lambda x: (-get_quality(x["name"], x["info"]), get_response_time(x["info"]), len(x["url"])))
+    seen_urls, unique = set(), []
+    for ch in ranked:
+        if ch["url"] in seen_urls:
+            continue
+        seen_urls.add(ch["url"])
+        unique.append(ch)
+    return unique
+
+def choose_best(candidates):
+    return rank_candidates(candidates)[0]
+
+def choose_top(candidates, keep_below_min=False):
+    """Top backup sources for one channel, best first.
+
+    Sources below MIN_QUALITY are excluded when an HD source exists.
+    With keep_below_min (satellite), the best source is kept even if it
+    is below MIN_QUALITY, so the channel never disappears.
+    """
+    ranked = rank_candidates(candidates)
+    hd = [ch for ch in ranked if quality_ok(ch)]
+    if hd:
+        return hd[:MAX_SOURCES]
+    return ranked[:MAX_SOURCES] if keep_below_min else []
 
 def quality_ok(channel):
     quality = get_quality(channel["name"], channel["info"])
@@ -160,22 +214,25 @@ def quality_ok(channel):
 
 def build_cctv():
     print("读取央视专用源...")
-    channels = parse_m3u_text(download_text(CCTV_SOURCE))
-    result, seen = [], set()
+    channels = parse_m3u_text(download_text(CCTV_SOURCE)) + load_extra_channels()
+    candidates = {}
     for ch in channels:
         name = normalize_cctv(ch["name"])
-        if not name or name in seen:
+        if not name:
             continue
-        seen.add(name)
-        ch["info"] = clean_info(ch["info"], "央视", name)
         ch["name"] = name
-        result.append(ch)
+        candidates.setdefault(name, []).append(ch)
+    result = []
+    for name, items in candidates.items():
+        for ch in choose_top(items, keep_below_min=True):
+            ch["info"] = clean_info(ch["info"], "央视", name)
+            result.append(ch)
     result.sort(key=lambda x: int(re.search(r"\d+", x["name"]).group()))
     return result
 
 def build_satellite():
     print("读取卫视专用源...")
-    channels = parse_m3u_text(download_text(SATELLITE_SOURCE))
+    channels = parse_m3u_text(download_text(SATELLITE_SOURCE)) + load_extra_channels()
     candidates = {}
     for ch in channels:
         name = ch["name"]
@@ -184,16 +241,23 @@ def build_satellite():
         candidates.setdefault(normalize_name(name), []).append(ch)
     result = []
     for items in candidates.values():
-        best = choose_best(items)
-        best["info"] = clean_info(best["info"], "卫视")
-        result.append(best)
-        print(f"卫视 {best['name']}: {len(items)} 个候选 -> {get_response_time(best['info'])}ms")
+        top = choose_top(items, keep_below_min=True)
+        for ch in top:
+            ch["info"] = clean_info(ch["info"], "卫视")
+            result.append(ch)
+        if top:
+            print(f"卫视 {top[0]['name']}: {len(items)} 个候选 -> 保留 {len(top)} 条线路")
     result.sort(key=lambda x: x["name"])
     return result
 
 def build_archive_channels():
     print("读取综合源...")
-    channels = parse_archive()
+    primary = parse_archive()
+    # Extra sources only supply backup lines for channels the primary
+    # source already carries; they must not add new channels.
+    primary_keys = {normalize_name(ch["name"]) for ch in primary}
+    extra = [ch for ch in load_extra_channels() if normalize_name(ch["name"]) in primary_keys]
+    channels = primary + extra
     candidates = {group: {} for group in GROUPS}
     for ch in channels:
         name = ch["name"]
@@ -212,11 +276,9 @@ def build_archive_channels():
         if group == "央视":
             continue
         for items in candidates[group].values():
-            best = choose_best(items)
-            if not quality_ok(best):
-                continue
-            best["info"] = clean_info(best["info"], group)
-            result[group].append(best)
+            for ch in choose_top(items):
+                ch["info"] = clean_info(ch["info"], group)
+                result[group].append(ch)
     return result
 
 def main():
@@ -233,14 +295,21 @@ def main():
         if group not in ["央视", "卫视"]:
             result[group] = archive_result[group]
 
-    seen_global = set()
+    seen_names, seen_entries = set(), set()
     for group in GROUPS:
         cleaned = []
         for ch in result[group]:
-            key = normalize_name(ch["name"])
-            if key in seen_global:
+            name_key = normalize_name(ch["name"])
+            entry_key = (name_key, ch["url"])
+            # Same channel may appear once per group; backup lines share the
+            # name but differ by URL. A channel already claimed by an
+            # earlier group is dropped from later groups.
+            if entry_key in seen_entries:
                 continue
-            seen_global.add(key)
+            if name_key in seen_names and all(c["name"] != ch["name"] for c in cleaned):
+                continue
+            seen_entries.add(entry_key)
+            seen_names.add(name_key)
             cleaned.append(ch)
         result[group] = cleaned
 
