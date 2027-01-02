@@ -124,16 +124,23 @@ def filter_alive(candidates):
         alive = [ch for ch, ok in zip(candidates, pool.map(lambda c: probe_alive(c["url"]), candidates)) if ok]
     return alive or candidates
 
-def get_quality(name):
-    """Resolution in vertical pixels parsed from the channel name, 0 if unknown."""
-    match = re.search(r"(2160|1440|1080|720|576|480|360)p", name, re.I)
+def get_quality(name, info=""):
+    """Resolution in vertical pixels from name/info tags, 0 if unknown.
+
+    Satellite sources tag quality in tvg-name like [576]/[1080] inside the
+    EXTINF line, while archive sources use (1080p) in the channel name.
+    """
+    text = f"{name} {info}"
+    match = re.search(r"(2160|1440|1080|720|576|480|360)p", text, re.I)
+    if not match:
+        match = re.search(r"\[(2160|1440|1080|720|576|480|360)\]", text)
     if match:
         return int(match.group(1))
-    if re.search(r"\b(4k|uhd)\b", name, re.I):
+    if re.search(r"\b(4k|uhd)\b", text, re.I):
         return 2160
-    if re.search(r"\bfhd\b", name, re.I):
+    if re.search(r"\bfhd\b", text, re.I):
         return 1080
-    if re.search(r"\bhd\b", name, re.I):
+    if re.search(r"\bhd\b", text, re.I):
         return 720
     return 0
 
@@ -145,10 +152,10 @@ MIN_QUALITY = int(os.environ.get("MIN_QUALITY", "720"))
 def choose_best(candidates):
     candidates = filter_alive(candidates)
     # Highest quality first, then fastest response time.
-    return sorted(candidates, key=lambda x: (-get_quality(x["name"]), get_response_time(x["info"]), len(x["url"])))[0]
+    return sorted(candidates, key=lambda x: (-get_quality(x["name"], x["info"]), get_response_time(x["info"]), len(x["url"])))[0]
 
 def quality_ok(channel):
-    quality = get_quality(channel["name"])
+    quality = get_quality(channel["name"], channel["info"])
     return quality == 0 or quality >= MIN_QUALITY
 
 def build_cctv():
