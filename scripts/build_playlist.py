@@ -250,6 +250,23 @@ def build_satellite():
     result.sort(key=lambda x: x["name"])
     return result
 
+# Foreign groups keep mainstream channels only (owner preference):
+# US/UK/Japan/Korea/Australia/HK/Taiwan majors, drop obscure channels.
+MAINSTREAM = [
+    "cnn", "bbc", "sky news", "bloomberg", "abc news", "nbc", "cbs",
+    "fox news", "msnbc", "cnbc", "nhk", "kbs", "sbs", "jtbc",
+    "itv", "channel 4", "france 24", "euronews", "al jazeera english",
+    "abc australia", "sbs australia", "7news", "9news", "10 play",
+    "tvb", "tvbs", "phoenix", "凤凰",
+]
+MAINSTREAM_EXCLUDE = ["iraq", "masr", "espanol", "spanish", "latin", "arabia", "pashto", "urdu", "hindi"]
+
+def is_mainstream(name):
+    n = name.lower()
+    if any(x in n for x in MAINSTREAM_EXCLUDE):
+        return False
+    return any(x in n for x in MAINSTREAM)
+
 def build_archive_channels():
     print("读取综合源...")
     primary = parse_archive()
@@ -267,6 +284,8 @@ def build_archive_channels():
             continue
         group = get_group(name)
         if not group or group == "卫视":
+            continue
+        if group in ("日本", "韩国", "美国", "欧洲", "国际") and not is_mainstream(name):
             continue
         key = normalize_name(name)
         if key:
