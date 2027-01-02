@@ -21,6 +21,11 @@ EXTRA_SOURCES = [
     "https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u",
     "https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u",
     "https://iptv-org.github.io/iptv/index.m3u",
+    "https://iptv-org.github.io/iptv/countries/jp.m3u",
+    "https://iptv-org.github.io/iptv/countries/kr.m3u",
+    "https://iptv-org.github.io/iptv/countries/au.m3u",
+    "https://iptv-org.github.io/iptv/countries/tw.m3u",
+    "https://iptv-org.github.io/iptv/countries/hk.m3u",
 ]
 
 _extra_cache = None
@@ -40,7 +45,7 @@ def load_extra_channels():
     _extra_cache = channels
     return channels
 
-GROUPS = ["央视", "卫视", "城市", "港澳台", "日本", "韩国", "美国", "欧洲", "国际"]
+GROUPS = ["央视", "卫视", "城市", "港澳台", "日本", "韩国", "澳洲", "美国", "欧洲", "国际"]
 
 BLACKLIST = ["购物", "教育", "培训", "课堂", "少儿", "春晚", "回放", "重播", "点播", "录像", "历史", "测试", "广告", "宣传片", "MV"]
 
@@ -85,8 +90,8 @@ def parse_archive():
 def normalize_name(name):
     # Strip quality tags so "CNN (1080p)" and "CNN" match as one channel
     # with multiple backup lines.
-    name = re.sub(r"\(?\b(2160|1440|1080|720|576|480|360)p\)?", "", name, flags=re.I)
-    name = re.sub(r"\[(2160|1440|1080|720|576|480|360)\]", "", name)
+    name = re.sub(r"\(?\b(2160|1440|1080|720|576|480|360|270)p\)?", "", name, flags=re.I)
+    name = re.sub(r"\[(2160|1440|1080|720|576|480|360|270)\]", "", name)
     return re.sub(r"[^a-zA-Z0-9\u4e00-\u9fff]", "", name).lower()
 
 def get_response_time(info):
@@ -108,8 +113,10 @@ def get_group(name):
         return "港澳台"
     if any(x in n for x in ["nhk", "tbs", "fuji", "ntv", "tv asahi", "abema", "japan"]):
         return "日本"
-    if any(x in n for x in ["kbs", "mbc", "sbs", "jtbc", "tvn", "korea"]):
+    if any(x in n for x in ["kbs", "jtbc", "korea"]):
         return "韩国"
+    if any(x in n for x in ["australia", "7news", "9news", "10 play"]):
+        return "澳洲"
     if any(x in n for x in ["cnn", "fox news", "cnbc", "bloomberg", "abc news", "nbc", "cbs", "msnbc", "usa"]):
         return "美国"
     if any(x in n for x in ["bbc", "sky news", "dw", "france 24", "euronews", "itv", "channel 4", "uk"]):
@@ -159,7 +166,7 @@ def get_quality(name, info=""):
     EXTINF line, while archive sources use (1080p) in the channel name.
     """
     text = f"{name} {info}"
-    match = re.search(r"(2160|1440|1080|720|576|480|360)p", text, re.I)
+    match = re.search(r"(2160|1440|1080|720|576|480|360|270)p", text, re.I)
     if not match:
         match = re.search(r"\[(2160|1440|1080|720|576|480|360)\]", text)
     if match:
@@ -273,7 +280,12 @@ def build_archive_channels():
     # Extra sources only supply backup lines for channels the primary
     # source already carries; they must not add new channels.
     primary_keys = {normalize_name(ch["name"]) for ch in primary}
-    extra = [ch for ch in load_extra_channels() if normalize_name(ch["name"]) in primary_keys]
+    def extra_ok(ch):
+        if normalize_name(ch["name"]) in primary_keys:
+            return True
+        group = get_group(ch["name"])
+        return group in ("日本", "韩国", "澳洲", "港澳台") and is_mainstream(ch["name"])
+    extra = [ch for ch in load_extra_channels() if extra_ok(ch)]
     channels = primary + extra
     candidates = {group: {} for group in GROUPS}
     for ch in channels:
@@ -285,7 +297,7 @@ def build_archive_channels():
         group = get_group(name)
         if not group or group == "卫视":
             continue
-        if group in ("日本", "韩国", "美国", "欧洲", "国际") and not is_mainstream(name):
+        if group in ("日本", "韩国", "澳洲", "美国", "欧洲", "国际") and not is_mainstream(name):
             continue
         key = normalize_name(name)
         if key:
