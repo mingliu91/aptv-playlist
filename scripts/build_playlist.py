@@ -135,6 +135,16 @@ def clean_info(info, group, name=None):
         info = info.replace("#EXTINF:-1", f'#EXTINF:-1 group-title="{group}"')
     if name and "," in info:
         info = info.split(",", 1)[0] + "," + name
+    # APTV merges backup lines into one channel only when tvg-id and
+    # tvg-name match exactly, so unify both to the display name.
+    display = name or (info.rsplit(",", 1)[-1].strip() if "," in info else "")
+    display = re.sub(r"\s*\(\d+p\)\s*(\[.*\])?$", "", display).strip()
+    if display:
+        for attr in ("tvg-id", "tvg-name"):
+            if f'{attr}="' in info:
+                info = re.sub(rf'{attr}="[^"]*"', f'{attr}="{display}"', info)
+            else:
+                info = info.replace("#EXTINF:-1", f'#EXTINF:-1 {attr}="{display}"', 1)
     return info
 
 def probe_alive(url):
