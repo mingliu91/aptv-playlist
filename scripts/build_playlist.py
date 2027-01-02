@@ -175,7 +175,7 @@ def get_quality(name, info=""):
 # Channels whose best known quality is below this are dropped.
 # Channels with unknown quality (e.g. CCTV/satellite sources without a
 # resolution tag) are kept.
-MIN_QUALITY = int(os.environ.get("MIN_QUALITY", "720"))
+MIN_QUALITY = int(os.environ.get("MIN_QUALITY", "1080"))
 
 # Backup lines kept per channel; APTV switches to the next line on timeout.
 MAX_SOURCES = int(os.environ.get("MAX_SOURCES", "3"))
