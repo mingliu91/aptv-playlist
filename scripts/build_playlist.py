@@ -47,7 +47,7 @@ def load_extra_channels():
 
 GROUPS = ["央视", "卫视", "城市", "港澳台", "日本", "韩国", "澳洲", "美国", "欧洲", "国际"]
 
-BLACKLIST = ["购物", "教育", "培训", "课堂", "少儿", "春晚", "回放", "重播", "点播", "录像", "历史", "测试", "广告", "宣传片", "MV"]
+BLACKLIST = ["购物", "教育", "培训", "课堂", "少儿", "春晚", "回放", "重播", "点播", "录像", "历史", "测试", "广告", "宣传片", "MV", "北京影帝", "北京大妈", "特种兵之火凤凰"]
 
 CITY_KEYWORDS = ["北京", "上海", "广州", "深圳", "成都", "重庆", "杭州", "南京", "武汉", "西安", "天津"]
 
@@ -86,6 +86,13 @@ def parse_archive():
     if not INPUT.exists():
         raise FileNotFoundError(INPUT)
     return parse_m3u_text(INPUT.read_text(encoding="utf-8", errors="ignore"))
+
+def canonical_name(name):
+    name = re.sub(r"（备用）|\(备用\)", "", name).strip()
+    name = re.sub(r"^(凤凰(中文|资讯|香港))(台|高清)$", r"\1", name)
+    name = re.sub(r"^凤凰卫视台$", "凤凰卫视", name)
+    name = re.sub(r"\s*1080[Pp]$", "", name).strip()
+    return name
 
 def normalize_name(name):
     # Strip quality tags so "CNN (1080p)" and "CNN" match as one channel
@@ -270,19 +277,19 @@ def build_satellite():
 # Foreign groups keep mainstream channels only (owner preference):
 # US/UK/Japan/Korea/Australia/HK/Taiwan majors, drop obscure channels.
 MAINSTREAM = [
-    "cnn", "bbc", "sky news", "bloomberg", "abc news", "nbc", "cbs",
-    "fox news", "msnbc", "cnbc", "nhk", "kbs", "sbs", "jtbc",
-    "itv", "channel 4", "france 24", "euronews", "al jazeera english",
-    "abc australia", "sbs australia", "7news", "9news", "10 play",
-    "tvb", "tvbs", "phoenix", "凤凰",
+    r"^cnn (international|headlines)", r"^fox news", r"^nbc news now",
+    r"^bloomberg", r"^abc news live( \(1080p\))?$", r"^bbc news",
+    r"^sky news$", r"^itv1", r"^channel 4", r"^france 24 english",
+    r"^nhk", r"^kbs", r"^abc australia", r"^al jazeera english",
+    r"^tvb", r"^tvbs", r"凤凰",
 ]
-MAINSTREAM_EXCLUDE = ["iraq", "masr", "espanol", "spanish", "latin", "arabia", "pashto", "urdu", "hindi"]
+MAINSTREAM_EXCLUDE = ["iraq", "masr", "espanol", "spanish", "latin", "arabia", "arabic", "pashto", "urdu", "hindi", "vietnam", "特种兵"]
 
 def is_mainstream(name):
     n = name.lower()
     if any(x in n for x in MAINSTREAM_EXCLUDE):
         return False
-    return any(x in n for x in MAINSTREAM)
+    return any(re.search(x, n) for x in MAINSTREAM)
 
 def build_archive_channels():
     print("读取综合源...")
@@ -299,6 +306,7 @@ def build_archive_channels():
     channels = primary + extra
     candidates = {group: {} for group in GROUPS}
     for ch in channels:
+        ch["name"] = canonical_name(ch["name"])
         name = ch["name"]
         if any(word.lower() in name.lower() for word in BLACKLIST):
             continue
