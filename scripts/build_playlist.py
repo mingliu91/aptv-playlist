@@ -356,9 +356,13 @@ def main():
 
     output = ["#EXTM3U", "#EXT-X-APP APTV", "#EXT-X-APTV-TYPE remote"]
     for group in GROUPS:
+        # One EXTINF + multiple URL lines = one channel, backup lines.
+        channels = {}
         for ch in result[group]:
-            output.append(clean_info(ch["info"], group))
-            output.append(ch["url"])
+            channels.setdefault(normalize_name(ch["name"]), []).append(ch)
+        for items in channels.values():
+            output.append(clean_info(items[0]["info"], group))
+            output.extend(ch["url"] for ch in items)
 
     OUTPUT.write_text("\n".join(output) + "\n", encoding="utf-8")
 
